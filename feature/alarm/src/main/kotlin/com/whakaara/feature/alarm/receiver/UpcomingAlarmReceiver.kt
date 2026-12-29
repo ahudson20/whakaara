@@ -1,19 +1,19 @@
 package com.whakaara.feature.alarm.receiver
 
-import android.app.AlarmManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
+import androidx.core.net.toUri
 import com.whakaara.core.HiltBroadcastReceiver
 import com.whakaara.core.PendingIntentUtils
-import com.whakaara.core.WidgetUpdater
 import com.whakaara.core.constants.NotificationUtilsConstants
 import com.whakaara.core.goAsync
 import com.whakaara.data.alarm.AlarmRepository
 import com.whakaara.feature.alarm.R
-import com.whakaara.feature.alarm.service.AlarmMediaService
+import com.whakaara.feature.alarm.domain.AlarmScheduler
+import com.whakaara.feature.alarm.domain.DisableAlarmUseCase
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.UUID
 import javax.inject.Inject
@@ -32,10 +32,10 @@ class UpcomingAlarmReceiver : HiltBroadcastReceiver() {
     lateinit var alarmRepository: AlarmRepository
 
     @Inject
-    lateinit var alarmManager: AlarmManager
+    lateinit var disableAlarm: DisableAlarmUseCase
 
     @Inject
-    lateinit var widgetUpdater: WidgetUpdater
+    lateinit var scheduler: AlarmScheduler
 
     override fun onReceive(
         context: Context,
@@ -50,7 +50,8 @@ class UpcomingAlarmReceiver : HiltBroadcastReceiver() {
             )
         val intentAction = intent.getStringExtra(NotificationUtilsConstants.UPCOMING_ALARM_INTENT_ACTION)
         if (!actionsList.contains(intentAction)) return
-
+        val action = intent.action ?: return
+        val notificationId = action.hashCode()
         val millis =
             intent.getLongExtra(
                 NotificationUtilsConstants.UPCOMING_ALARM_INTENT_TRIGGER_TIME,
@@ -59,87 +60,46 @@ class UpcomingAlarmReceiver : HiltBroadcastReceiver() {
 
         goAsync {
             when (intentAction) {
-                NotificationUtilsConstants.UPCOMING_ALARM_RECEIVER_ACTION_START -> {
-                    startNotification(millis = millis, context = context, alarmId = intent.action)
-                }
-                NotificationUtilsConstants.UPCOMING_ALARM_RECEIVER_ACTION_STOP -> {
-                    stopNotification(millis = millis)
-                }
+                NotificationUtilsConstants.UPCOMING_ALARM_RECEIVER_ACTION_START ->
+                    startNotification(alarmId = action, millis = millis, context = context)
+
+                NotificationUtilsConstants.UPCOMING_ALARM_RECEIVER_ACTION_STOP ->
+                    notificationManager.cancel(notificationId)
+
                 NotificationUtilsConstants.UPCOMING_ALARM_RECEIVER_ACTION_CANCEL -> {
-                    cancelUpcomingAlarm(alarmId = intent.action, millis = millis, context = context)
+                    val id = UUID.fromString(action.removeSuffix(":snooze"))
+                    if (action.endsWith(":snooze")) {
+                        scheduler.cancelSnooze(id)
+                    } else {
+                        disableAlarm(alarmRepository.getAlarmById(id))
+                    }
+                    notificationManager.cancel(notificationId)
                 }
             }
         }
     }
 
-    private fun startNotification(
-        alarmId: String?,
-        millis: Long,
-        context: Context
-    ) {
-        val intent =
-            Intent(context, UpcomingAlarmReceiver::class.java).apply {
-                action = alarmId
-                putExtra(NotificationUtilsConstants.UPCOMING_ALARM_INTENT_ACTION, NotificationUtilsConstants.UPCOMING_ALARM_RECEIVER_ACTION_CANCEL)
-                putExtra(NotificationUtilsConstants.UPCOMING_ALARM_INTENT_TRIGGER_TIME, millis)
-            }
-        val pendingIntent =
-            PendingIntentUtils.getBroadcast(
-                context = context,
-                id = NotificationUtilsConstants.INTENT_REQUEST_CODE,
-                intent = intent,
-                flag = PendingIntent.FLAG_UPDATE_CURRENT
-            )
-
-        notificationManager.notify(
-            millis.toInt(),
-            upcomingAlarmNotificationBuilder.apply {
-                setTimeoutAfter(millis - System.currentTimeMillis())
-                setWhen(millis)
-                addAction(0, context.getString(R.string.notification_upcoming_alarm_cancel), pendingIntent)
-            }.build()
-        )
-    }
-
-    private fun stopNotification(millis: Long) {
-        notificationManager.cancel(millis.toInt())
-    }
-
-    private suspend fun cancelUpcomingAlarm(
-        context: Context,
-        alarmId: String?,
-        millis: Long
-    ) {
-        alarmId?.let { id ->
-            alarmRepository.isEnabled(id = UUID.fromString(alarmId), isEnabled = false)
-
-            updateWidget()
-
-            stopAlarm(
-                alarmId = id,
-                context = context
-            )
-
-            stopNotification(millis = millis)
+    private fun startNotification(alarmId: String, millis: Long, context: Context) {
+        val intent = Intent(context, UpcomingAlarmReceiver::class.java).apply {
+            action = alarmId
+            data = "alarm://cancel".toUri() // keeps it separate from the scheduled heads-up
+            putExtra(NotificationUtilsConstants.UPCOMING_ALARM_INTENT_ACTION, NotificationUtilsConstants.UPCOMING_ALARM_RECEIVER_ACTION_CANCEL)
+            putExtra(NotificationUtilsConstants.UPCOMING_ALARM_INTENT_TRIGGER_TIME, millis)
         }
-    }
-
-    private fun stopAlarm(alarmId: String, context: Context) {
-        val intent = Intent(context, AlarmMediaService::class.java).apply {
-            this.action = alarmId
-        }
-
-        val pendingIntent = PendingIntentUtils.getService(
+        val pendingIntent = PendingIntentUtils.getBroadcast(
             context = context,
             id = NotificationUtilsConstants.INTENT_REQUEST_CODE,
             intent = intent,
             flag = PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        alarmManager.cancel(pendingIntent)
-    }
-
-    private fun updateWidget() {
-        widgetUpdater.updateWidget()
+        notificationManager.notify(
+            alarmId.hashCode(),
+            upcomingAlarmNotificationBuilder.apply {
+                setTimeoutAfter(millis - System.currentTimeMillis())
+                setWhen(millis)
+                addAction(0, context.getString(R.string.notification_upcoming_alarm_cancel), pendingIntent)
+            }.build()
+        )
     }
 }

@@ -1,6 +1,5 @@
 package com.app.whakaara.activities
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
@@ -9,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
@@ -69,6 +69,14 @@ class FullScreenNotificationActivity : ComponentActivity() {
         }
 
         setContent {
+            BackHandler {
+                if (::alarm.isInitialized && !alarm.repeatDaily && alarm.daysOfWeek.isEmpty()) {
+                    alarmViewModel.disable(alarm = alarm)
+                    showToast(message = getString(R.string.notification_action_cancelled, alarm.title))
+                }
+                finishAndRemoveTask()
+            }
+
             val preferencesState by viewModel.preferencesUiState.collectAsStateWithLifecycle()
 
             WhakaaraTheme {
@@ -87,15 +95,6 @@ class FullScreenNotificationActivity : ComponentActivity() {
                 }
             }
         }
-    }
-
-    @SuppressLint("MissingSuperCall")
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        onBackPressedDispatcher.onBackPressed()
-        alarmViewModel.disable(alarm = alarm)
-        this@FullScreenNotificationActivity.showToast(message = this@FullScreenNotificationActivity.getString(R.string.notification_action_cancelled, alarm.title))
-        finishAndRemoveTask()
     }
 
     override fun onDestroy() {

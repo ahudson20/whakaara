@@ -3,14 +3,16 @@ package com.whakaara.feature.alarm.receiver
 import android.content.Context
 import android.content.Intent
 import com.whakaara.core.HiltBroadcastReceiver
-import com.whakaara.data.alarm.AlarmRepository
+import com.whakaara.core.LogUtils.logE
+import com.whakaara.core.goAsync
+import com.whakaara.feature.alarm.domain.RescheduleAlarmsUseCase
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
 @AndroidEntryPoint
 class RecreateAlarmsReceiver : HiltBroadcastReceiver() {
     @Inject
-    lateinit var alarmRepository: AlarmRepository
+    lateinit var rescheduleAlarms: RescheduleAlarmsUseCase
 
     override fun onReceive(
         context: Context,
@@ -30,8 +32,12 @@ class RecreateAlarmsReceiver : HiltBroadcastReceiver() {
             )
         if (!actionsList.contains(intent.action)) return
 
-        if (intent.action in actionsList) {
-            alarmRepository.triggerAlarmRecreation()
+        goAsync {
+            try {
+                rescheduleAlarms()
+            } catch (exception: Exception) {
+                logE(message = "failed to recreate alarms", throwable = exception)
+            }
         }
     }
 }

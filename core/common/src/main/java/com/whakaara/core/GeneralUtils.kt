@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.ui.graphics.Color
+import androidx.core.net.toUri
 import com.google.gson.Gson
 import com.whakaara.core.constants.GeneralConstants
 
@@ -33,7 +34,7 @@ class GeneralUtils {
         fun Float.toColorInt(): Int = (this * 255 + 0.5f).toInt()
 
         fun parseOrDefault(path: String): Uri {
-            return if (path.isNotEmpty()) Uri.parse(path) else Settings.System.DEFAULT_ALARM_ALERT_URI
+            return if (path.isNotEmpty()) path.toUri() else Settings.System.DEFAULT_ALARM_ALERT_URI
         }
     }
 }

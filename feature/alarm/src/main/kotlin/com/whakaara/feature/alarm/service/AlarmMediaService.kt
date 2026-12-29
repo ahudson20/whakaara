@@ -31,6 +31,7 @@ import com.whakaara.core.di.IoDispatcher
 import com.whakaara.core.di.MainDispatcher
 import com.whakaara.data.alarm.AlarmRepository
 import com.whakaara.data.preferences.PreferencesRepository
+import com.whakaara.feature.alarm.domain.ScheduleNextOccurrenceUseCase
 import com.whakaara.feature.alarm.receiver.AlarmMediaServiceReceiver
 import com.whakaara.feature.alarm.utils.GeneralUtils
 import com.whakaara.model.alarm.Alarm
@@ -43,7 +44,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.LocalDate
 import java.util.TimerTask
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -64,6 +64,9 @@ class AlarmMediaService : LifecycleService(), MediaPlayer.OnPreparedListener {
 
     @Inject
     lateinit var preferencesRepository: PreferencesRepository
+
+    @Inject
+    lateinit var scheduleNext: ScheduleNextOccurrenceUseCase
 
     @Inject
     lateinit var vibrator: Vibrator
@@ -119,13 +122,33 @@ class AlarmMediaService : LifecycleService(), MediaPlayer.OnPreparedListener {
             )
 
             withContext(mainDispatcher) {
-                val today = LocalDate.now().dayOfWeek.value - 1
-                if (alarm.daysOfWeek.isNotEmpty() && !alarm.daysOfWeek.contains(today)) {
-                    stopSelf()
-                    return@withContext
+//                val today = LocalDate.now().dayOfWeek.value - 1
+//                if (alarm.daysOfWeek.isNotEmpty() && !alarm.daysOfWeek.contains(today)) {
+//                    stopSelf()
+//                    return@withContext
+//                }
+
+                // prevent alarms that get deleted after sounding from snoozing
+                // because if you snooze, but its already been deleted
+                // getAlarmById has nothing to check
+                val isOneOff = !alarm.repeatDaily && alarm.daysOfWeek.isEmpty()
+                val ringingAlarm = alarm.copy(
+                    isSnoozeEnabled = alarm.isSnoozeEnabled && !(isOneOff && alarm.deleteAfterGoesOff)
+                )
+
+                startForeground(
+                    NotificationUtilsConstants.FOREGROUND_SERVICE_ID,
+                    createAlarmNotification(alarm = ringingAlarm),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST
+                )
+
+                try {
+                    scheduleNext(alarm.alarmId)
+                } catch (exception: Exception) {
+                    logE(message = "failed to schedule next alarm", throwable = exception)
                 }
 
-                if (!alarm.repeatDaily || alarm.daysOfWeek.isEmpty()) {
+                if (!alarm.repeatDaily && alarm.daysOfWeek.isEmpty()) {
                     if (alarm.deleteAfterGoesOff) {
                         deleteAlarmById(alarm.alarmId)
                     } else {
@@ -136,12 +159,6 @@ class AlarmMediaService : LifecycleService(), MediaPlayer.OnPreparedListener {
                 setupMediaPlayer(
                     soundPath = preferences.alarmSoundPath,
                     duration = preferences.gradualSoundDuration.inMillis()
-                )
-
-                startForeground(
-                    NotificationUtilsConstants.FOREGROUND_SERVICE_ID,
-                    createAlarmNotification(alarm = alarm),
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST
                 )
 
                 if (preferences.isVibrateEnabled) {
